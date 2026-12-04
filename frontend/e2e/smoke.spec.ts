@@ -339,3 +339,58 @@ test('a rate file uploaded from the browser can be searched, traced and removed'
   // Back on the file from the index, with the code kept.
   await expect(page.getByRole('heading', { name: 'Gamma Health' })).toBeVisible()
 })
+
+test('a CSV file is matched to its columns, loaded, and traced back to its rows', async ({
+  page,
+}) => {
+  const csv = [
+    'Billing Code,Code Type,Provider Name,TIN,NPI,Our Price,Billing Class',
+    '99213,CPT,Aspen Family Medicine,55-2389815,1826705508,106.66,professional',
+    '99213,CPT,Aspen Family Medicine,55-2389815,1185100589,106.66,professional',
+    '99213,CPT,Birch Hospital,98-7654321,1730155086,240.00,institutional',
+  ].join('\n')
+
+  await page.getByLabel('Rate file to upload').setInputFiles({
+    name: 'our-rates.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csv),
+  })
+
+  // Recognisable headers are mapped already; "Our Price" is not, and loading waits for it.
+  await expect(page.getByRole('heading', { name: 'Match the columns' })).toBeVisible()
+  await expect(page.getByLabel('Billing code')).toHaveValue('Billing Code')
+  await expect(page.getByLabel('Provider name')).toHaveValue('Provider Name')
+  await expect(page.getByRole('button', { name: 'Load file' })).toBeDisabled()
+  await page.getByLabel('Negotiated rate').selectOption('Our Price')
+  await page.getByRole('button', { name: 'Load file' }).click()
+
+  await expect(page).toHaveURL(/file=\d+/)
+  await searchFor(page, { code: '99213' })
+  await expect(page.getByRole('heading', { name: 'Aspen Family Medicine' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Birch Hospital' })).toBeVisible()
+
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: 'Aspen Family Medicine' })
+    .getByRole('button')
+    .click()
+  const panel = page.getByRole('complementary', { name: 'Why this matched' })
+  // Two rows that differ only in NPI are one rate, traced to both rows.
+  await expect(panel).toContainText('rows 2 to 3')
+  await expect(panel).toContainText('negotiated_rate ← Our Price')
+  await page.keyboard.press('Escape')
+
+  // The same headers again: the mapping confirmed above is now the default.
+  await page.getByLabel('Rate file to upload').setInputFiles({
+    name: 'next-month.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csv.replace('106.66', '110.00').replace('106.66', '110.00')),
+  })
+  await expect(page.getByLabel('Negotiated rate')).toHaveValue('Our Price')
+  await expect(page.getByText('Remembered').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.getByRole('button', { name: 'Remove this file' }).click()
+  await expect(page).not.toHaveURL(/file=/)
+})

@@ -309,11 +309,21 @@ function Detail({
           >
             {location.path}
           </Location>
-          <Location label="Provider group">
-            {location.providerGroupId === null
-              ? 'provider_groups written on the rate itself'
-              : `provider_group_id ${location.providerGroupId}`}
-          </Location>
+          {source.format === 'csv' ? (
+            source.columnMapping && (
+              <Location label="Columns read">
+                {Object.entries(source.columnMapping)
+                  .map(([field, column]) => `${field} ← ${column}`)
+                  .join(', ')}
+              </Location>
+            )
+          ) : (
+            <Location label="Provider group">
+              {location.providerGroupId === null
+                ? 'provider_groups written on the rate itself'
+                : `provider_group_id ${location.providerGroupId}`}
+            </Location>
+          )}
         </dl>
       </section>
 
@@ -331,7 +341,7 @@ function Detail({
               </Location>
             )}
             <Location
-              label={`In-network file${source.origin === 'upload' ? ' · uploaded' : ''}${source.schemaVersion ? ` · schema version ${source.schemaVersion}` : ''}${source.lastUpdatedOn ? `, last updated ${source.lastUpdatedOn}` : ''}`}
+              label={`${source.format === 'csv' ? 'CSV file' : 'In-network file'}${source.origin === 'upload' ? ' · uploaded' : ''}${source.schemaVersion ? ` · schema version ${source.schemaVersion}` : ''}${source.lastUpdatedOn ? `, last updated ${source.lastUpdatedOn}` : ''}`}
             >
               {/* An upload has no address to link to: the server keeps its rates, not the file. */}
               {source.origin === 'upload' ? (

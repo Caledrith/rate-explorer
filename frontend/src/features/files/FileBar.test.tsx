@@ -155,3 +155,81 @@ test('an upload can be searched even when the file from the index failed to load
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled()
 })
+
+test('a CSV file shows its columns first, and loads with the mapping once they are confirmed', async () => {
+  const api = mockApi({
+    '/api/status': { body: readyStatus },
+    '/api/files': { body: open },
+    '/api/search': { body: searchResponse() },
+    'POST /api/files/preview': {
+      body: {
+        headers: ['cpt', 'kind', 'amount', 'ein'],
+        sampleRows: [['99213', 'CPT', '80.00', '13-1624096']],
+        suggestions: [
+          {
+            field: 'billing_code',
+            label: 'Billing code',
+            required: true,
+            column: 'cpt',
+            confidence: 'guessed',
+          },
+          {
+            field: 'billing_code_type',
+            label: 'Code type',
+            required: true,
+            column: null,
+            confidence: null,
+          },
+          {
+            field: 'negotiated_rate',
+            label: 'Negotiated rate',
+            required: true,
+            column: 'amount',
+            confidence: 'guessed',
+          },
+          { field: 'tin', label: 'Tax ID', required: true, column: 'ein', confidence: 'exact' },
+        ],
+      },
+    },
+  })
+  upload.mockResolvedValue({ ...uploadedFile, fileName: 'rates.csv', format: 'csv' })
+  const view = renderApp(<App />, '/?code=99213')
+  const user = userEvent.setup()
+
+  await user.upload((await bar(), chooser()), new File(['cpt,kind,amount,ein\n'], 'rates.csv'))
+
+  // Nothing is sent until the columns are confirmed, and one required column is still missing.
+  expect(await screen.findByRole('heading', { name: 'Match the columns' })).toBeVisible()
+  expect(api.calls.some((call) => call.includes('/api/files/preview'))).toBe(true)
+  expect(upload).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Load file' })).toBeDisabled()
+
+  await user.selectOptions(screen.getByLabelText('Code type'), 'kind')
+  await user.click(screen.getByRole('button', { name: 'Load file' }))
+
+  await waitFor(() => expect(view.location()).toBe('/?code=99213&file=7'))
+  expect(upload.mock.calls[0]![2]).toEqual({
+    billing_code: 'cpt',
+    billing_code_type: 'kind',
+    negotiated_rate: 'amount',
+    tin: 'ein',
+  })
+  expect(screen.queryByRole('heading', { name: 'Match the columns' })).not.toBeInTheDocument()
+})
+
+test('a CSV file that cannot be read says why, and cancelling the mapping sends nothing', async () => {
+  mockApi({
+    '/api/status': { body: readyStatus },
+    '/api/files': { body: open },
+    '/api/codes': { body: [] },
+    'POST /api/files/preview': { status: 422, body: { message: 'The file has no header row.' } },
+  })
+  renderApp(<App />)
+
+  await userEvent.setup().upload((await bar(), chooser()), new File([''], 'empty.csv'))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'empty.csv could not be read. The file has no header row.',
+  )
+  expect(upload).not.toHaveBeenCalled()
+})

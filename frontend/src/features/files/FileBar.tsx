@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
-import { ApiError, uploadFile } from '../../api/client.ts'
+import { ApiError, isCsvName, previewCsv, uploadFile } from '../../api/client.ts'
 import { useRemoveUpload } from '../../api/queries.ts'
-import type { FilesResponse, SourceFile } from '../../api/types.ts'
+import type { CsvPreview, FilesResponse, SourceFile } from '../../api/types.ts'
 import { Button, Mono, Select } from '../../components/ui.tsx'
 import { formatMegabytes } from '../../lib/format.ts'
+import { ColumnMapper } from './ColumnMapper.tsx'
 
 /** An upload in flight. Once every byte is sent, the server is still reading the file in. */
 interface Sending {
@@ -36,22 +37,45 @@ export function FileBar({
   const selectId = useId()
   const [sending, setSending] = useState<Sending | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  // A CSV file waits here, with the start of it read, until its columns are confirmed.
+  const [mapping, setMapping] = useState<{ file: File; preview: CsvPreview } | null>(null)
 
   if (!files || (!files.uploadsEnabled && files.uploads.length === 0)) return null
   const selected = files.uploads.find((file) => file.id === selectedId) ?? null
 
-  async function send(file: File) {
+  /** JSON goes straight up. CSV first shows its columns, and goes up once they are confirmed. */
+  async function choose(file: File) {
     setProblem(null)
+    setMapping(null)
     if (file.size > files!.maxUploadBytes) {
       setProblem(
         `${file.name} is ${formatMegabytes(file.size)}. This server accepts files up to ${formatMegabytes(files!.maxUploadBytes)}.`,
       )
       return
     }
+    if (!isCsvName(file.name)) {
+      await send(file)
+      return
+    }
+    try {
+      setMapping({ file, preview: await previewCsv(file) })
+    } catch (cause) {
+      setProblem(
+        cause instanceof ApiError
+          ? `${file.name} could not be read. ${cause.message}`
+          : `${file.name} could not be read.`,
+      )
+    }
+  }
+
+  async function send(file: File, columns?: Record<string, string>) {
+    setProblem(null)
     setSending({ name: file.name, sent: 0, total: file.size })
     try {
-      const loaded = await uploadFile(file, (sent, total) =>
-        setSending({ name: file.name, sent, total }),
+      const loaded = await uploadFile(
+        file,
+        (sent, total) => setSending({ name: file.name, sent, total }),
+        columns,
       )
       // Into the list before it is selected, so the page never looks for a file it has not heard of.
       queryClient.setQueryData<FilesResponse>(
@@ -62,6 +86,7 @@ export function FileBar({
             uploads: [loaded, ...current.uploads.filter((other) => other.id !== loaded.id)],
           },
       )
+      setMapping(null)
       onSelect(loaded.id)
     } catch (cause) {
       setProblem(
@@ -120,21 +145,25 @@ export function FileBar({
 
       {files.uploadsEnabled && (
         <>
-          <Button size="sm" disabled={sending !== null} onClick={() => picker.current?.click()}>
+          <Button
+            size="sm"
+            disabled={sending !== null || mapping !== null}
+            onClick={() => picker.current?.click()}
+          >
             Upload a rate file
           </Button>
           <input
             ref={picker}
             type="file"
             aria-label="Rate file to upload"
-            accept=".json,.gz,application/json,application/gzip"
+            accept=".json,.csv,.tsv,.txt,.gz,application/json,text/csv,application/gzip"
             className="sr-only"
             tabIndex={-1}
             onChange={(event) => {
               const file = event.target.files?.[0]
               // Cleared so that choosing the same file again, after a failure, is still a change.
               event.target.value = ''
-              if (file) void send(file)
+              if (file) void choose(file)
             }}
           />
           {selected && sending === null && (
@@ -160,9 +189,11 @@ export function FileBar({
       ) : (
         files.uploadsEnabled &&
         files.uploads.length === 0 &&
-        !problem && (
+        !problem &&
+        !mapping && (
           <span className="text-muted">
-            A Transparency in Coverage in-network file, as JSON or gzipped JSON.
+            A Transparency in Coverage in-network file as JSON, or a CSV file with one row per rate.
+            Either can be gzipped.
           </span>
         )
       )}
@@ -171,6 +202,18 @@ export function FileBar({
         <p role="alert" className="basis-full font-semibold text-danger">
           {problem}
         </p>
+      )}
+
+      {mapping && (
+        <div className="basis-full py-2 text-body">
+          <ColumnMapper
+            fileName={mapping.file.name}
+            preview={mapping.preview}
+            busy={sending !== null}
+            onConfirm={(columns) => void send(mapping.file, columns)}
+            onCancel={() => setMapping(null)}
+          />
+        </div>
       )}
     </section>
   )

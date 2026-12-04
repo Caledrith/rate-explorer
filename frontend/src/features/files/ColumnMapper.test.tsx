@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
-import { ColumnMapper, type CsvPreview } from './ColumnMapper.tsx'
+import type { CsvPreview } from '../../api/types.ts'
+import { ColumnMapper } from './ColumnMapper.tsx'
 
 const preview: CsvPreview = {
   headers: ['cpt', 'amount', 'ein', 'kind', 'notes_internal'],

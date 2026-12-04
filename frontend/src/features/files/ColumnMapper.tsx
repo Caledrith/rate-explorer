@@ -1,21 +1,6 @@
 import { useState } from 'react'
+import type { CsvPreview } from '../../api/types.ts'
 import { Button, Chip, Mono, Select } from '../../components/ui.tsx'
-
-/** Which column the server suggests for one field, and how sure it is. */
-export interface FieldSuggestion {
-  field: string
-  label: string
-  required: boolean
-  column: string | null
-  confidence: 'remembered' | 'exact' | 'guessed' | null
-}
-
-/** The start of a CSV file, with a suggested column for every field. */
-export interface CsvPreview {
-  headers: string[]
-  sampleRows: string[][]
-  suggestions: FieldSuggestion[]
-}
 
 interface Props {
   fileName: string

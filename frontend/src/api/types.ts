@@ -11,6 +11,9 @@ export interface SourceFile {
   id: number
   /** index: the file the configured index points to. upload: one sent from a browser. */
   origin: 'index' | 'upload'
+  format: 'json' | 'csv'
+  /** For a CSV file, which column each field was read from: field to column header. */
+  columnMapping: Record<string, string> | null
   /** The three index fields are null for an upload, which has no index. */
   indexUrl: string | null
   indexFileName: string | null
@@ -40,6 +43,22 @@ export interface StatusResponse {
   error: { kind: 'index' | 'fetch' | 'parse' | 'database' | 'unexpected'; message: string } | null
   warning: string | null
   file: SourceFile | null
+}
+
+/** Which column the server suggests for one field of a CSV file, and how sure it is. */
+export interface FieldSuggestion {
+  field: string
+  label: string
+  required: boolean
+  column: string | null
+  confidence: 'remembered' | 'exact' | 'guessed' | null
+}
+
+/** The start of a CSV file, with a suggested column for every field. */
+export interface CsvPreview {
+  headers: string[]
+  sampleRows: string[][]
+  suggestions: FieldSuggestion[]
 }
 
 /** The uploaded files, and whether this server takes uploads at all. */
@@ -193,12 +212,18 @@ export interface RateDetail {
     rateIndex: number
     priceIndex: number
     providerGroupId: number | null
+    /** A path into the JSON file, or the row or rows of a CSV file. */
     path: string
+    /** CSV files only: the first row the rate is on (the header is row 1) and how many rows it spans. */
+    row: number | null
+    rowCount: number | null
   }
   npis: NpiList
   otherNpis: NpiList
   source: {
     origin: SourceFile['origin']
+    format: SourceFile['format']
+    columnMapping: SourceFile['columnMapping']
     indexFileName: string | null
     indexUrl: string | null
     reportingStructureIndex: number | null
