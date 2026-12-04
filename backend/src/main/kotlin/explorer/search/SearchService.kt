@@ -182,13 +182,17 @@ class SearchService(
                     priceIndex = first.priceIndex,
                     // Inline provider groups have no id in the file; they carry a negative one internally.
                     providerGroupId = first.providerRefId.takeIf { it >= 0 },
-                    path = "in_network[${first.itemIndex}].negotiated_rates[${first.rateIndex}].negotiated_prices[${first.priceIndex}]",
+                    path = recordPath(first),
+                    row = first.sourceRow,
+                    rowCount = first.sourceRowCount,
                 ),
             npis = npiList(npis),
             otherNpis = npiList(otherNpis),
             source =
                 SourceRef(
                     origin = source.origin,
+                    format = source.format,
+                    columnMapping = source.columnMapping,
                     indexFileName = source.indexFileName,
                     indexUrl = source.indexUrl,
                     reportingStructureIndex = source.reportingStructureIndex,
@@ -310,6 +314,17 @@ class SearchService(
         private const val SAMPLE_ITEM_NAMES = 5
         private const val NPI_LIST_LIMIT = 200
         private const val FILE_GONE = "That file is not loaded. It may have been removed."
+
+        /** Where a rate is written: a path into the JSON file, or the row or rows of a CSV file. */
+        private fun recordPath(first: OccurrenceRow): String {
+            val row = first.sourceRow
+            val last = row?.plus((first.sourceRowCount ?: 1) - 1)
+            return when {
+                row == null -> "in_network[${first.itemIndex}].negotiated_rates[${first.rateIndex}].negotiated_prices[${first.priceIndex}]"
+                last == row -> "row $row"
+                else -> "rows $row to $last"
+            }
+        }
 
         /** Whole-percent difference of [rate] from [median]; null when the median is zero. */
         fun percentDifference(

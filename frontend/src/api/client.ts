@@ -1,4 +1,4 @@
-import type { FieldError, SourceFile } from './types.ts'
+import type { CsvPreview, FieldError, SourceFile } from './types.ts'
 
 /**
  * Any failed request, in one shape. status 0 means the request never got an answer
@@ -63,10 +63,15 @@ export function deleteRequest(path: string): Promise<void> {
 export function uploadFile(
   file: File,
   onProgress: (sent: number, total: number) => void,
+  /** For a CSV file: which column each field is read from. */
+  mapping?: Record<string, string>,
 ): Promise<SourceFile> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', withQuery('/api/files', { name: file.name }))
+    xhr.open(
+      'POST',
+      withQuery('/api/files', { name: file.name, mapping: mapping && JSON.stringify(mapping) }),
+    )
     xhr.setRequestHeader('Accept', 'application/json')
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded, event.total)
@@ -92,6 +97,22 @@ export function uploadFile(
     }
     xhr.send(file)
   })
+}
+
+/** Enough of a CSV file for its header row and first few rows, without sending the rest. */
+const PREVIEW_BYTES = 64 * 1024
+
+/** Sends the start of a CSV file and gets back its columns with a suggested mapping. */
+export function previewCsv(file: File): Promise<CsvPreview> {
+  return request<CsvPreview>(
+    withQuery('/api/files/preview', { truncated: String(file.size > PREVIEW_BYTES) }),
+    { method: 'POST', body: file.slice(0, PREVIEW_BYTES) },
+  )
+}
+
+/** Whether a chosen file is CSV, going by its name: rates.csv, rates.tsv, rates.csv.gz. */
+export function isCsvName(name: string): boolean {
+  return /\.(csv|tsv|txt)(\.gz)?$/i.test(name)
 }
 
 /** Builds a query string, leaving out empty values. */

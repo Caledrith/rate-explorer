@@ -5,6 +5,15 @@ import java.io.StringReader
 import java.sql.Connection
 import java.time.LocalDate
 
+/** Where normalized rows go. Parents are added before the rows that refer to them. */
+interface RowSink {
+    fun add(group: ProviderGroupRow)
+
+    fun add(item: BillingItemRow)
+
+    fun add(price: PriceRow)
+}
+
 /**
  * Writes normalized rows with Postgres COPY, the fastest way to load hundreds of
  * thousands of rows. Rows are buffered per table and flushed in dependency order
@@ -13,7 +22,7 @@ import java.time.LocalDate
 class BulkLoader(
     connection: Connection,
     private val sourceFileId: Long,
-) {
+) : RowSink {
     private val copy = connection.unwrap(PGConnection::class.java).copyAPI
 
     private val groups = CsvBuffer()
@@ -21,15 +30,19 @@ class BulkLoader(
     private val items = CsvBuffer()
     private val prices = CsvBuffer()
 
-    fun add(group: ProviderGroupRow) {
+    override fun add(group: ProviderGroupRow) {
         groups.row(group.id, sourceFileId, group.refId, group.groupIndex, group.tinType, group.tin, group.businessName)
-        group.npis.forEach { npis.row(group.id, it) }
+        group.npis.forEach { npis.row(group.id, it, sourceFileId) }
         flushIfLarge()
     }
 
     fun add(normalized: NormalizedItem) {
         normalized.inlineGroups.forEach(::add)
-        val item = normalized.item
+        add(normalized.item)
+        normalized.prices.forEach(::add)
+    }
+
+    override fun add(item: BillingItemRow) {
         items.row(
             item.id,
             sourceFileId,
@@ -41,27 +54,31 @@ class BulkLoader(
             item.description,
             item.negotiationArrangement,
         )
-        normalized.prices.forEach { price ->
-            prices.row(
-                price.id,
-                sourceFileId,
-                price.itemId,
-                price.rateIndex,
-                price.priceIndex,
-                price.providerRefId,
-                price.negotiatedType,
-                price.rate,
-                price.expirationDate,
-                price.billingClass,
-                price.setting,
-                price.serviceCodes,
-                price.modifiers,
-                price.additionalInformation,
-                price.searchCode,
-                price.matchKind.dbValue,
-                price.raw,
-            )
-        }
+        flushIfLarge()
+    }
+
+    override fun add(price: PriceRow) {
+        prices.row(
+            price.id,
+            sourceFileId,
+            price.itemId,
+            price.rateIndex,
+            price.priceIndex,
+            price.providerRefId,
+            price.negotiatedType,
+            price.rate,
+            price.expirationDate,
+            price.billingClass,
+            price.setting,
+            price.serviceCodes,
+            price.modifiers,
+            price.additionalInformation,
+            price.searchCode,
+            price.matchKind.dbValue,
+            price.raw,
+            price.sourceRow,
+            price.sourceRowCount,
+        )
         flushIfLarge()
     }
 
@@ -87,14 +104,14 @@ class BulkLoader(
         const val GROUP_COPY =
             "COPY provider_group (id, source_file_id, ref_id, group_index, tin_type, tin, business_name) " +
                 "FROM STDIN WITH (FORMAT csv)"
-        const val NPI_COPY = "COPY provider_group_npi (provider_group_id, npi) FROM STDIN WITH (FORMAT csv)"
+        const val NPI_COPY = "COPY provider_group_npi (provider_group_id, npi, source_file_id) FROM STDIN WITH (FORMAT csv)"
         const val ITEM_COPY =
             "COPY billing_item (id, source_file_id, item_index, billing_code_type, billing_code_type_version, " +
                 "billing_code, name, description, negotiation_arrangement) FROM STDIN WITH (FORMAT csv)"
         const val PRICE_COPY =
             "COPY price_record (id, source_file_id, billing_item_id, rate_index, price_index, provider_ref_id, " +
                 "negotiated_type, negotiated_rate, expiration_date, billing_class, setting, service_codes, modifiers, " +
-                "additional_information, search_code, match_kind, raw) FROM STDIN WITH (FORMAT csv)"
+                "additional_information, search_code, match_kind, raw, source_row, source_row_count) FROM STDIN WITH (FORMAT csv)"
     }
 }
 

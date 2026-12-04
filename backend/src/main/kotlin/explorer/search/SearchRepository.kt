@@ -71,6 +71,8 @@ data class OccurrenceRow(
     val priceIndex: Int,
     val providerRefId: Long,
     val groupId: Long,
+    val sourceRow: Long?,
+    val sourceRowCount: Int?,
 )
 
 /**
@@ -363,7 +365,7 @@ class SearchQueries(
                 select count(distinct pg.tin)
                 from provider_group_npi n
                 join provider_group pg on pg.id = n.provider_group_id
-                where pg.source_file_id = :sf and n.npi = :npi
+                where n.source_file_id = :sf and n.npi = :npi
                 """.trimIndent(),
             ).bind("sf", sourceFileId)
             .bind("npi", npi)
@@ -458,7 +460,7 @@ class SearchQueries(
                     where pr.source_file_id = :sf and pr.id = :id
                 )
                 select pr.id as price_id, bi.item_index, bi.name as item_name, pr.rate_index, pr.price_index,
-                       pr.provider_ref_id, pg.id as group_id
+                       pr.provider_ref_id, pg.id as group_id, pr.source_row, pr.source_row_count
                 from base b
                 join price_record pr
                      on pr.source_file_id = b.source_file_id
@@ -490,6 +492,8 @@ class SearchQueries(
                     priceIndex = rows.getInt("price_index"),
                     providerRefId = rows.getLong("provider_ref_id"),
                     groupId = rows.getLong("group_id"),
+                    sourceRow = rows.getLong("source_row").takeIf { !rows.wasNull() },
+                    sourceRowCount = rows.getInt("source_row_count").takeIf { !rows.wasNull() },
                 )
             }.list()
 
@@ -594,7 +598,9 @@ class SearchQueries(
                 ${if (query.name != null) "and $NAME_MATCHES" else ""}
                 ${
                 if (query.npi != null) {
-                    "and exists (select 1 from provider_group_npi n where n.provider_group_id = pg.id and n.npi = :npi)"
+                    // The file id lets the planner start from the NPI when that is the smaller side.
+                    "and exists (select 1 from provider_group_npi n " +
+                        "where n.source_file_id = :sf and n.npi = :npi and n.provider_group_id = pg.id)"
                 } else {
                     ""
                 }

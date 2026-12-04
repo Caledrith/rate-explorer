@@ -1,9 +1,11 @@
 package explorer.ingest
 
 import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.JsonNode
 import explorer.config.AppConfig
 import explorer.db.Database
+import explorer.ingest.csv.CsvRateReader
 import explorer.json.Json
 import explorer.json.parseIsoDateOrNull
 import explorer.toc.IndexFormatException
@@ -86,7 +88,11 @@ private data class FileSource(
     val fileUrl: String,
     val fileName: String,
     val description: String?,
-)
+    /** For a CSV file, which column each field is read from; null for JSON. */
+    val columnMapping: Map<String, String>? = null,
+) {
+    val format: String get() = if (columnMapping == null) "json" else "csv"
+}
 
 /**
  * Runs the pipeline index -> rate file -> database and reports where it is.
@@ -151,9 +157,12 @@ class IngestionService(
         path: Path,
         uploadedName: String,
         sha256: String,
+        /** Given for a CSV file: field key to column header. Without it the file is read as JSON. */
+        columnMapping: Map<String, String>? = null,
     ): UploadOutcome {
         val url = uploadUrl(sha256)
-        sourceFileId(url)?.let { return UploadOutcome.Loaded(it, created = false) }
+        // The same bytes are not read twice, unless they are a CSV file sent with different columns.
+        sourceFileId(url)?.let { if (columnMapping(it) == columnMapping) return UploadOutcome.Loaded(it, created = false) }
         if (!loadLock.tryLock()) return UploadOutcome.Busy
         return try {
             val source =
@@ -166,6 +175,7 @@ class IngestionService(
                     fileUrl = url,
                     fileName = uploadedName,
                     description = null,
+                    columnMapping = columnMapping,
                 )
             val id = load(path, source, reportProgress = false)
             log.info("Loaded upload {} as source_file {}", uploadedName, id)
@@ -262,7 +272,7 @@ class IngestionService(
                     connection.update("delete from source_file where file_url = ?", source.fileUrl)
                     val id = insertSourceFile(connection, source, Files.size(path))
                     insertPlans(connection, id, source.plans)
-                    copyRates(connection, id, path, reportProgress)
+                    copyRates(connection, id, path, reportProgress, source.columnMapping)
                     connection.commit()
                     id
                 } catch (e: Throwable) {
@@ -283,21 +293,24 @@ class IngestionService(
         sourceFileId: Long,
         path: Path,
         reportProgress: Boolean,
+        columnMapping: Map<String, String>?,
     ) {
         val stats = IngestStats()
-        val normalizer =
-            Normalizer(
-                stats,
-                groupIds = IdAllocator(connection.maxId("provider_group")),
-                itemIds = IdAllocator(connection.maxId("billing_item")),
-                priceIds = IdAllocator(connection.maxId("price_record")),
-            )
+        val groupIds = IdAllocator(connection.maxId("provider_group"))
+        val itemIds = IdAllocator(connection.maxId("billing_item"))
+        val priceIds = IdAllocator(connection.maxId("price_record"))
+        val normalizer = Normalizer(stats, groupIds, itemIds, priceIds)
         val loader = BulkLoader(connection, sourceFileId)
 
         if (reportProgress) enter(IngestPhase.PARSING, total = Files.size(path))
         val parseStarted = System.nanoTime()
         val header =
             open(path, reportProgress).use { input ->
+                if (columnMapping != null) {
+                    // A CSV file has no header fields of its own: no entity, version or date.
+                    CsvRateReader(stats, groupIds, itemIds, priceIds).read(input, columnMapping, loader)
+                    return@use RateFileHeader()
+                }
                 InNetworkStreamParser().parse(
                     input,
                     object : RateFileHandler {
@@ -382,6 +395,17 @@ class IngestionService(
                 .orElse(null)
         }
 
+    private fun columnMapping(sourceFileId: Long): Map<String, String>? =
+        database.jdbi.withHandle<Map<String, String>?, Exception> { handle ->
+            handle
+                .createQuery("select column_mapping::text from source_file where id = :id")
+                .bind("id", sourceFileId)
+                .mapTo(String::class.java)
+                .findOne()
+                .map { Json.api.readValue(it, object : TypeReference<Map<String, String>>() {}) }
+                .orElse(null)
+        }
+
     private data class LoadedFile(
         val id: Long,
         val fileUrl: String,
@@ -406,8 +430,8 @@ class IngestionService(
             .prepareStatement(
                 """
                 insert into source_file (origin, index_url, reporting_structure_index, plan_group_label, plan_count,
-                                         file_url, file_name, file_description, byte_size)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                         file_url, file_name, file_description, byte_size, format, column_mapping)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
                 returning id
                 """.trimIndent(),
             ).use { statement ->
@@ -420,6 +444,8 @@ class IngestionService(
                 statement.setString(7, source.fileName)
                 statement.setString(8, source.description)
                 statement.setLong(9, byteSize)
+                statement.setString(10, source.format)
+                statement.setString(11, source.columnMapping?.let(Json.api::writeValueAsString))
                 statement.executeQuery().use { rows ->
                     rows.next()
                     rows.getLong(1)

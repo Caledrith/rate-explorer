@@ -52,6 +52,10 @@ data class PriceRow(
     val searchCode: String,
     val matchKind: MatchKind,
     val raw: String,
+    /** CSV files only: the first row this price was written on (the header is row 1). */
+    val sourceRow: Long? = null,
+    /** CSV files only: how many consecutive rows, differing only in NPI, make up this price. */
+    val sourceRowCount: Int? = null,
 )
 
 /** Everything one in_network item turns into. */
@@ -82,24 +86,28 @@ class IngestStats {
     var skippedNpis = 0
     var skippedProviderGroups = 0
     var remoteProviderReferences = 0
+
+    /** Data rows read from a CSV file; zero for JSON. */
+    var csvRows = 0
     val unknownTopLevelFields = sortedSetOf<String>()
 
     fun toMap(): Map<String, Any> =
-        mapOf(
-            "providerReferences" to providerReferences,
-            "providerGroups" to providerGroups,
-            "npis" to npis,
-            "items" to items,
-            "negotiatedRates" to negotiatedRates,
-            "prices" to prices,
-            "pricesMatchedByAdditionalInformation" to pricesMatchedByAdditionalInformation,
-            "inlineProviderGroups" to inlineProviderGroups,
-            "skippedItems" to skippedItems,
-            "skippedRatesWithoutProviders" to skippedRatesWithoutProviders,
-            "skippedPrices" to skippedPrices,
-            "skippedNpis" to skippedNpis,
-            "skippedProviderGroups" to skippedProviderGroups,
-            "remoteProviderReferences" to remoteProviderReferences,
-            "unknownTopLevelFields" to unknownTopLevelFields.toList(),
-        )
+        (if (csvRows > 0) mapOf("csvRows" to csvRows) else emptyMap<String, Any>()) +
+            mapOf(
+                "providerReferences" to providerReferences,
+                "providerGroups" to providerGroups,
+                "npis" to npis,
+                "items" to items,
+                "negotiatedRates" to negotiatedRates,
+                "prices" to prices,
+                "pricesMatchedByAdditionalInformation" to pricesMatchedByAdditionalInformation,
+                "inlineProviderGroups" to inlineProviderGroups,
+                "skippedItems" to skippedItems,
+                "skippedRatesWithoutProviders" to skippedRatesWithoutProviders,
+                "skippedPrices" to skippedPrices,
+                "skippedNpis" to skippedNpis,
+                "skippedProviderGroups" to skippedProviderGroups,
+                "remoteProviderReferences" to remoteProviderReferences,
+                "unknownTopLevelFields" to unknownTopLevelFields.toList(),
+            )
 }

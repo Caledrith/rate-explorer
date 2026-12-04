@@ -43,6 +43,18 @@ more polish when AI is used, so I spent the leverage on robustness rather than o
   there is no job queue, and files are read in one at a time.
 - **An upload is identified by its content.** Its key is the SHA-256 of the bytes, so sending
   the same file twice returns the first load, and gzip is recognized by content, not by name.
+- **A CSV file is one row per rate per NPI, read through a column mapping.** The page reads
+  the first 64 KB, the server suggests a column for each field (a mapping confirmed earlier
+  for the same headers, then the field's own name, then known other names, then the look of
+  the values), and the file loads once the person confirms. Consecutive rows that differ
+  only in NPI are folded into one rate for one provider group, so a file sorted by code and
+  provider loads about as compactly as the JSON; an unsorted one loads correctly, as more
+  rows. Remembered mappings are shared by everyone using the server, since there is no sign-in.
+- **Provider-first searches have their own index.** `price_record (source_file_id,
+  provider_ref_id, search_code)` lets a search narrowed to an NPI or EIN start from the
+  provider, and NPI rows carry their file id so a lookup stays within one file. An
+  unfiltered search still reads every row for its code; no index avoids that, which is why
+  the CSV reader folds rows. Not yet measured on a file larger than the samples.
 - **No authentication, and `/api/reload` is open** for local use. The hosted copy refuses
   reloads and limits request rates at its proxy. Uploads are shared with every visitor and
   need no sign-in, so the server overlay turns them off unless asked.
@@ -78,8 +90,10 @@ Try `99213`, then add NPI `1881777464`, then click a rate. If a port is taken, c
   NPIs it applies to, the source files and the raw JSON. A small bar shows where the rate sits
   between the lowest and highest for its code and class. With a rate open, the up and down
   arrow keys step through the list.
-- **Upload another rate file** (JSON or gzipped JSON, in the in-network schema) from the bar
-  under the header, then switch between it and the configured file. The code being searched
+- **Upload another rate file** (JSON in the in-network schema, or CSV; either can be gzipped)
+  from the bar under the header, then switch between it and the configured file. A CSV file
+  first shows its columns matched to the app's fields, with guesses marked, and loads when
+  the required ones (code, code type, rate, tax ID) have a column. The code being searched
   carries over, and the chosen file is part of the address. An upload can be removed again.
 - **Every state is handled:** file loading (real byte progress), index or file failed to
   fetch or parse (with the reason and a retry), a download that stalls, server unreachable,
@@ -173,7 +187,9 @@ cd frontend && npm run e2e:up && npm run e2e && npm run e2e:down   # browser tes
   truncated file, JSON that is not a rate file, failed reload, a download that ends early or goes quiet (against a local
   HTTP server), and a search that is open while the file is reloaded. Uploads are covered
   through the API: loaded beside the configured file, repeated, gzipped, cut off, not a rate
-  file, too large, removed, and turned off.
+  file, too large, removed, and turned off. CSV is covered at each step: the column guesser,
+  the reader (folded rows, bad rows, amounts and dates as spreadsheets write them), and
+  through the API (preview, load, search, trace to rows, remembered mapping, bad mapping).
 - **Frontend:** validation, formatting, each state, and the address-bar round trip.
 - **End to end:** Playwright drives nginx, the API and Postgres in Docker, loading the fixture
   file. CI runs all three on every push.
@@ -217,7 +233,8 @@ open while the file is read in).
 | `GET /api/codes?prefix=&limit=` | Codes in the file, for suggestions |
 | `POST /api/reload` | Starts a fresh load |
 | `GET /api/files` | The uploaded files, whether uploads are allowed, and the size limit |
-| `POST /api/files?name=` | Loads the request body (an in-network file, optionally gzipped) and answers with its details; `422` with the reason if it cannot be read |
+| `POST /api/files/preview?truncated=` | Takes the first bytes of a CSV file; answers with its headers, a few rows and a suggested column for each field |
+| `POST /api/files?name=&mapping=` | Loads the request body (an in-network JSON file, or a CSV file with `mapping`, a JSON object of field to column; optionally gzipped) and answers with its details; `422` with the reason if it cannot be read |
 | `DELETE /api/files/{id}` | Removes an uploaded file |
 
 `/api/search`, `/api/rates/{id}` and `/api/codes` take an optional `file=` (an id from
@@ -225,8 +242,8 @@ open while the file is read in).
 
 ## What I would do next
 
-- CSV uploads, with a default column mapping and a confirmation step when a required column
-  cannot be matched.
+- Check the new indexes against a CSV of several million rows, and build the rate table
+  below if unfiltered searches on unsorted files are slow.
 - A plan picker for the files the index lists, now that several files can be loaded.
 - Match a provider by any spelling of its name. The name filter looks at the spelling shown,
   which is the most common one.
