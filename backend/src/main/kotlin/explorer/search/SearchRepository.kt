@@ -356,7 +356,7 @@ class SearchQueries(
                 select count(distinct pg.tin)
                 from provider_group_npi n
                 join provider_group pg on pg.id = n.provider_group_id
-                where pg.source_file_id = :sf and n.npi = :npi
+                where n.source_file_id = :sf and n.npi = :npi
                 """.trimIndent(),
             ).bind("sf", sourceFileId)
             .bind("npi", npi)
@@ -587,7 +587,9 @@ class SearchQueries(
                 ${if (query.name != null) "and $NAME_MATCHES" else ""}
                 ${
                 if (query.npi != null) {
-                    "and exists (select 1 from provider_group_npi n where n.provider_group_id = pg.id and n.npi = :npi)"
+                    // The file id lets the planner start from the NPI when that is the smaller side.
+                    "and exists (select 1 from provider_group_npi n " +
+                        "where n.source_file_id = :sf and n.npi = :npi and n.provider_group_id = pg.id)"
                 } else {
                     ""
                 }
