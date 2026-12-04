@@ -9,6 +9,7 @@ import explorer.db.Database
 import explorer.ingest.IngestionService
 import explorer.ingest.UploadResult
 import explorer.ingest.UploadService
+import explorer.ingest.csv.SavedMappingRepository
 import explorer.json.Json
 import explorer.module
 import explorer.source.SourceFileRepository
@@ -187,7 +188,13 @@ class UploadApiTest {
             assertEquals(1_000, client.get("/api/files").json()["maxUploadBytes"].asLong())
         }
         // A sender that does not say how big the file is gets cut off at the limit instead.
-        val uploads = UploadService(small, IngestionService(small, database), SourceFileRepository(database.jdbi))
+        val uploads =
+            UploadService(
+                small,
+                IngestionService(small, database),
+                SourceFileRepository(database.jdbi),
+                SavedMappingRepository(database.jdbi),
+            )
         assertIs<UploadResult.TooLarge>(uploads.receive(otherPlanFile().inputStream(), "big.json"))
         assertEquals(emptyList(), leftInCache(small))
     }

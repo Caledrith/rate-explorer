@@ -226,8 +226,11 @@ data class RecordLocation(
     val rateIndex: Int,
     val priceIndex: Int,
     val providerGroupId: Long?,
-    /** Path of the price inside the in-network file. */
+    /** Path of the price inside the in-network file, or the row or rows of a CSV file. */
     val path: String,
+    /** CSV files only: the first row the rate is written on (the header is row 1), and how many rows it spans. */
+    val row: Long? = null,
+    val rowCount: Int? = null,
 )
 
 data class NpiList(
@@ -239,6 +242,10 @@ data class NpiList(
 data class SourceRef(
     /** "index" or "upload". The three index fields are null for an upload. */
     val origin: String,
+    /** "json" or "csv". */
+    val format: String,
+    /** For a CSV file, which column each field was read from. */
+    val columnMapping: Map<String, String>?,
     val indexFileName: String?,
     val indexUrl: String?,
     val reportingStructureIndex: Int?,

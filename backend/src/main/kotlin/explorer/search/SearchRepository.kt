@@ -71,6 +71,8 @@ data class OccurrenceRow(
     val priceIndex: Int,
     val providerRefId: Long,
     val groupId: Long,
+    val sourceRow: Long?,
+    val sourceRowCount: Int?,
 )
 
 /**
@@ -458,7 +460,7 @@ class SearchQueries(
                     where pr.source_file_id = :sf and pr.id = :id
                 )
                 select pr.id as price_id, bi.item_index, bi.name as item_name, pr.rate_index, pr.price_index,
-                       pr.provider_ref_id, pg.id as group_id
+                       pr.provider_ref_id, pg.id as group_id, pr.source_row, pr.source_row_count
                 from base b
                 join price_record pr
                      on pr.source_file_id = b.source_file_id
@@ -490,6 +492,8 @@ class SearchQueries(
                     priceIndex = rows.getInt("price_index"),
                     providerRefId = rows.getLong("provider_ref_id"),
                     groupId = rows.getLong("group_id"),
+                    sourceRow = rows.getLong("source_row").takeIf { !rows.wasNull() },
+                    sourceRowCount = rows.getInt("source_row_count").takeIf { !rows.wasNull() },
                 )
             }.list()
 

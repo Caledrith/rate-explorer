@@ -215,13 +215,14 @@ class CsvRateReader(
                 sink.add(ProviderGroupRow(groupIds.next(), refId, 0, key.tinType, key.tin, key.businessName, npis))
                 refId
             }
-        stats.prices++
+        // Each price gets its own position, so the same rate written in two places counts as two.
+        val position = stats.prices++
         sink.add(
             PriceRow(
                 id = priceIds.next(),
                 itemId = itemId,
                 rateIndex = 0,
-                priceIndex = 0,
+                priceIndex = position,
                 providerRefId = refId,
                 negotiatedType = key.negotiatedType,
                 rate = key.rate,

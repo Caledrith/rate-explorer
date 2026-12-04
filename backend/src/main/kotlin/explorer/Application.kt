@@ -8,6 +8,7 @@ import explorer.config.AppConfig
 import explorer.db.Database
 import explorer.ingest.IngestionService
 import explorer.ingest.UploadService
+import explorer.ingest.csv.SavedMappingRepository
 import explorer.search.SearchRepository
 import explorer.search.SearchService
 import explorer.source.SourceFileRepository
@@ -29,7 +30,7 @@ class AppServices(
     val ingestion: IngestionService,
 ) {
     val sourceFiles = SourceFileRepository(database.jdbi)
-    val uploads = UploadService(config, ingestion, sourceFiles)
+    val uploads = UploadService(config, ingestion, sourceFiles, SavedMappingRepository(database.jdbi))
     val search = SearchService(SearchRepository(database.jdbi), ingestion::activeFileUrl)
 }
 

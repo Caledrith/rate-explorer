@@ -13,6 +13,10 @@ data class SourceFileInfo(
     val id: Long,
     /** "index" for the file the configured index points to, "upload" for one sent from a browser. */
     val origin: String,
+    /** "json" or "csv". */
+    val format: String,
+    /** For a CSV file, which column each field was read from (field key to column header). */
+    val columnMapping: Map<String, String>?,
     /** The index fields are null for an upload, which has no index. */
     val indexUrl: String?,
     val indexFileName: String?,
@@ -82,6 +86,8 @@ class SourceFileRepository(
             return SourceFileInfo(
                 id = rows.getLong("id"),
                 origin = rows.getString("origin"),
+                format = rows.getString("format"),
+                columnMapping = rows.getString("column_mapping")?.let { Json.api.readValue<Map<String, String>>(it) },
                 indexUrl = indexUrl,
                 indexFileName = indexUrl?.substringBefore('?')?.substringAfterLast('/'),
                 reportingStructureIndex = rows.getInt("reporting_structure_index").takeIf { !rows.wasNull() },
