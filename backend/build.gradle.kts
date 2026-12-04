@@ -36,6 +36,8 @@ dependencies {
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+    // CSV rate files, read through a column mapping.
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-csv")
 
     // Postgres
     implementation("org.postgresql:postgresql:42.7.15")
