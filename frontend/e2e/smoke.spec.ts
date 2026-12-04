@@ -358,10 +358,10 @@ test('a CSV file is matched to its columns, loaded, and traced back to its rows'
 
   // Recognisable headers are mapped already; "Our Price" is not, and loading waits for it.
   await expect(page.getByRole('heading', { name: 'Match the columns' })).toBeVisible()
-  await expect(page.getByLabel('Billing code')).toHaveValue('Billing Code')
-  await expect(page.getByLabel('Provider name')).toHaveValue('Provider Name')
+  await expect(page.getByLabel('Billing code', { exact: true })).toHaveValue('Billing Code')
+  await expect(page.getByLabel('Provider name', { exact: true })).toHaveValue('Provider Name')
   await expect(page.getByRole('button', { name: 'Load file' })).toBeDisabled()
-  await page.getByLabel('Negotiated rate').selectOption('Our Price')
+  await page.getByLabel('Negotiated rate', { exact: true }).selectOption('Our Price')
   await page.getByRole('button', { name: 'Load file' }).click()
 
   await expect(page).toHaveURL(/file=\d+/)
@@ -386,7 +386,7 @@ test('a CSV file is matched to its columns, loaded, and traced back to its rows'
     mimeType: 'text/csv',
     buffer: Buffer.from(csv.replace('106.66', '110.00').replace('106.66', '110.00')),
   })
-  await expect(page.getByLabel('Negotiated rate')).toHaveValue('Our Price')
+  await expect(page.getByLabel('Negotiated rate', { exact: true })).toHaveValue('Our Price')
   await expect(page.getByText('Remembered').first()).toBeVisible()
   await page.getByRole('button', { name: 'Cancel' }).click()
 
