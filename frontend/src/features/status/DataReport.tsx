@@ -22,9 +22,11 @@ export function Welcome({
       </p>
       <p className="text-meta text-muted">
         Loaded:{' '}
-        {file.planGroupLabel
-          ? `${file.planGroupLabel} plans (${file.planCount})`
-          : plural(file.planCount, 'plan')}
+        {file.origin === 'upload'
+          ? file.fileName
+          : file.planGroupLabel
+            ? `${file.planGroupLabel} plans (${file.planCount})`
+            : plural(file.planCount, 'plan')}
         , {formatCount(file.codeCount)} billing codes, {formatCount(file.providerCount)} providers
         {file.lastUpdatedOn && `, file dated ${file.lastUpdatedOn}`}.
       </p>
@@ -98,17 +100,27 @@ export function DataReport({
           <p>
             Rates come from one Transparency in Coverage in-network file published by{' '}
             {file.reportingEntityName ?? 'the reporting entity'}
-            {file.reportingEntityType && ` (${file.reportingEntityType.toLowerCase()})`}. The app
-            found it through the index file <Mono>{file.indexFileName}</Mono>, in
-            reporting_structure[{file.reportingStructureIndex}]
-            {file.planGroupLabel
-              ? `, which covers the ${file.planGroupLabel} plans (${file.planCount}).`
-              : `, which covers ${plural(file.planCount, 'plan')}.`}
+            {file.reportingEntityType && ` (${file.reportingEntityType.toLowerCase()})`}.{' '}
+            {file.origin === 'upload' ? (
+              `It was uploaded from a browser on ${file.ingestedAt.slice(0, 10)}, so there is no index entry saying which plans it covers.`
+            ) : (
+              <>
+                The app found it through the index file <Mono>{file.indexFileName}</Mono>, in
+                reporting_structure[{file.reportingStructureIndex}]
+                {file.planGroupLabel
+                  ? `, which covers the ${file.planGroupLabel} plans (${file.planCount}).`
+                  : `, which covers ${plural(file.planCount, 'plan')}.`}
+              </>
+            )}
           </p>
           <p>
-            <a href={file.fileUrl} target="_blank" rel="noreferrer">
+            {file.origin === 'upload' ? (
               <Mono>{file.fileName}</Mono>
-            </a>
+            ) : (
+              <a href={file.fileUrl} target="_blank" rel="noreferrer">
+                <Mono>{file.fileName}</Mono>
+              </a>
+            )}
             {file.byteSize !== null && ` · ${formatMegabytes(file.byteSize)}`}
             {file.schemaVersion && ` · schema version ${file.schemaVersion}`}
             {file.lastUpdatedOn && ` · last updated ${file.lastUpdatedOn}`}

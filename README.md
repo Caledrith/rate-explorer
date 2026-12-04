@@ -37,8 +37,15 @@ more polish when AI is used, so I spent the leverage on robustness rather than o
   provider for the code, even when the search is narrowed.
 - **`additional_information` is trusted only on revenue-code items, and only when it looks like
   a code.** It is free text in the schema; this rule fits this publisher.
+- **Uploads are read on the server, not in the browser.** Grouping, medians and paging are
+  SQL, so an uploaded file goes through the same parser and loader as the configured one and
+  becomes one more file in the database. The request answers when the file is searchable;
+  there is no job queue, and files are read in one at a time.
+- **An upload is identified by its content.** Its key is the SHA-256 of the bytes, so sending
+  the same file twice returns the first load, and gzip is recognized by content, not by name.
 - **No authentication, and `/api/reload` is open** for local use. The hosted copy refuses
-  reloads and limits request rates at its proxy.
+  reloads and limits request rates at its proxy. Uploads are shared with every visitor and
+  need no sign-in, so the server overlay turns them off unless asked.
 
 ## Run it
 
@@ -71,6 +78,9 @@ Try `99213`, then add NPI `1881777464`, then click a rate. If a port is taken, c
   NPIs it applies to, the source files and the raw JSON. A small bar shows where the rate sits
   between the lowest and highest for its code and class. With a rate open, the up and down
   arrow keys step through the list.
+- **Upload another rate file** (JSON or gzipped JSON, in the in-network schema) from the bar
+  under the header, then switch between it and the configured file. The code being searched
+  carries over, and the chosen file is part of the address. An upload can be removed again.
 - **Every state is handled:** file loading (real byte progress), index or file failed to
   fetch or parse (with the reason and a retry), a download that stalls, server unreachable,
   search failed, code not in the file (with the closest codes), provider has no rates for
@@ -161,7 +171,9 @@ cd frontend && npm run e2e:up && npm run e2e && npm run e2e:down   # browser tes
   cases (repeated revenue-code price, NPI of 0, inline provider groups, truncated JSON, header
   fields after the arrays). Failure paths are covered: unreachable index, missing rate file,
   truncated file, JSON that is not a rate file, failed reload, a download that ends early or goes quiet (against a local
-  HTTP server), and a search that is open while the file is reloaded.
+  HTTP server), and a search that is open while the file is reloaded. Uploads are covered
+  through the API: loaded beside the configured file, repeated, gzipped, cut off, not a rate
+  file, too large, removed, and turned off.
 - **Frontend:** validation, formatting, each state, and the address-bar round trip.
 - **End to end:** Playwright drives nginx, the API and Postgres in Docker, loading the fixture
   file. CI runs all three on every push.
@@ -190,6 +202,11 @@ DB_PASSWORD=... WEB_BIND=<address the proxy reaches> WEB_PORT=8490 \
 
 The proxy should refuse `POST /api/reload`, which is open by design for local use.
 
+Uploading is off in this overlay. `UPLOADS_ENABLED=true` turns it on; do that only where
+everyone who can reach the site may add and remove files, and raise the proxy's request size
+limit and timeouts to match (`MAX_UPLOAD_MB` defaults to 1024, and the upload request stays
+open while the file is read in).
+
 ## API
 
 | Endpoint | Returns |
@@ -199,10 +216,18 @@ The proxy should refuse `POST /api/reload`, which is open by design for local us
 | `GET /api/rates/{id}` | One rate traced to the file: match field, location, repeats, NPIs, raw record |
 | `GET /api/codes?prefix=&limit=` | Codes in the file, for suggestions |
 | `POST /api/reload` | Starts a fresh load |
+| `GET /api/files` | The uploaded files, whether uploads are allowed, and the size limit |
+| `POST /api/files?name=` | Loads the request body (an in-network file, optionally gzipped) and answers with its details; `422` with the reason if it cannot be read |
+| `DELETE /api/files/{id}` | Removes an uploaded file |
+
+`/api/search`, `/api/rates/{id}` and `/api/codes` take an optional `file=` (an id from
+`/api/files`) to read an uploaded file instead of the configured one.
 
 ## What I would do next
 
-- A plan picker, and loading both rate files side by side.
+- CSV uploads, with a default column mapping and a confirmation step when a required column
+  cannot be matched.
+- A plan picker for the files the index lists, now that several files can be loaded.
 - Match a provider by any spelling of its name. The name filter looks at the spelling shown,
   which is the most common one.
 - Compare a provider's rate for a code across plans or over time, once more than one file is loaded.

@@ -321,19 +321,26 @@ function Detail({
         <details className="border-t border-line-soft py-2.5">
           <summary className="font-semibold">Source files</summary>
           <dl className="flex flex-col gap-2 pt-2.5">
+            {source.indexUrl !== null && (
+              <Location
+                label={`Index file · reporting_structure[${source.reportingStructureIndex}]${source.planGroupLabel ? `, ${source.planGroupLabel}` : ''}, ${plural(source.planCount, 'plan')}`}
+              >
+                <a href={source.indexUrl} target="_blank" rel="noreferrer">
+                  {source.indexFileName}
+                </a>
+              </Location>
+            )}
             <Location
-              label={`Index file · reporting_structure[${source.reportingStructureIndex}]${source.planGroupLabel ? `, ${source.planGroupLabel}` : ''}, ${plural(source.planCount, 'plan')}`}
+              label={`In-network file${source.origin === 'upload' ? ' · uploaded' : ''}${source.schemaVersion ? ` · schema version ${source.schemaVersion}` : ''}${source.lastUpdatedOn ? `, last updated ${source.lastUpdatedOn}` : ''}`}
             >
-              <a href={source.indexUrl} target="_blank" rel="noreferrer">
-                {source.indexFileName}
-              </a>
-            </Location>
-            <Location
-              label={`In-network file${source.schemaVersion ? ` · schema version ${source.schemaVersion}` : ''}${source.lastUpdatedOn ? `, last updated ${source.lastUpdatedOn}` : ''}`}
-            >
-              <a href={source.fileUrl} target="_blank" rel="noreferrer">
-                {source.fileName}
-              </a>
+              {/* An upload has no address to link to: the server keeps its rates, not the file. */}
+              {source.origin === 'upload' ? (
+                source.fileName
+              ) : (
+                <a href={source.fileUrl} target="_blank" rel="noreferrer">
+                  {source.fileName}
+                </a>
+              )}
             </Location>
           </dl>
         </details>

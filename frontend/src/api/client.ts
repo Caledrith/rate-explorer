@@ -1,4 +1,4 @@
-import type { FieldError } from './types.ts'
+import type { FieldError, SourceFile } from './types.ts'
 
 /**
  * Any failed request, in one shape. status 0 means the request never got an answer
@@ -30,6 +30,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, 'The server did not respond.')
   }
 
+  if (response.status === 204) return undefined as T
   const body: unknown = await response.json().catch(() => null)
   if (!response.ok) {
     const problem = (body ?? {}) as { message?: string; fields?: FieldError[] }
@@ -49,6 +50,48 @@ export function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 export function postJson<T>(path: string): Promise<T> {
   return request<T>(path, { method: 'POST' })
+}
+
+export function deleteRequest(path: string): Promise<void> {
+  return request<void>(path, { method: 'DELETE' })
+}
+
+/**
+ * Sends a rate file as the request body and resolves once the server has loaded it.
+ * This is the one request made without fetch, which cannot report how much has been sent.
+ */
+export function uploadFile(
+  file: File,
+  onProgress: (sent: number, total: number) => void,
+): Promise<SourceFile> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', withQuery('/api/files', { name: file.name }))
+    xhr.setRequestHeader('Accept', 'application/json')
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total)
+    }
+    xhr.onerror = () => reject(new ApiError(0, 'The server did not respond.'))
+    xhr.onload = () => {
+      let body: unknown = null
+      try {
+        body = JSON.parse(xhr.responseText)
+      } catch {
+        // A proxy in front of the API answers some failures in HTML.
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body !== null) {
+        resolve(body as SourceFile)
+        return
+      }
+      const message =
+        (body as { message?: string } | null)?.message ??
+        (xhr.status === 413
+          ? 'The file is larger than this server accepts.'
+          : `The server answered ${xhr.status}.`)
+      reject(new ApiError(xhr.status, message))
+    }
+    xhr.send(file)
+  })
 }
 
 /** Builds a query string, leaving out empty values. */

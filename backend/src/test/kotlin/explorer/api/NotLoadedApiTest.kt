@@ -18,7 +18,8 @@ class NotLoadedApiTest {
     @Test
     fun `before the first load, status is loading and search is a 503 rather than an empty result`() {
         TestDatabase.fresh().use { database ->
-            val services = AppServices(database, IngestionService(TestDatabase.config(Fixtures.indexUrl), database))
+            val config = TestDatabase.config(Fixtures.indexUrl)
+            val services = AppServices(config, database, IngestionService(config, database))
             testApplication {
                 application { module(services) }
 

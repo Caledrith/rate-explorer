@@ -110,6 +110,13 @@ class SearchQueries(
             .findOne()
             .orElse(null)
 
+    fun hasSourceFile(id: Long): Boolean =
+        handle
+            .createQuery("select exists (select 1 from source_file where id = :id)")
+            .bind("id", id)
+            .mapTo(Boolean::class.javaObjectType)
+            .one()
+
     fun sourceFile(id: Long): SourceFileInfo? = SourceFileRepository.find(handle, id)
 
     fun classSummaries(

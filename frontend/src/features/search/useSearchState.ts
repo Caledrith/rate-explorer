@@ -11,6 +11,8 @@ const SORTS: SortOrder[] = ['name', 'rate_asc', 'rate_desc']
  * rate is open. That makes every result shareable and makes Back and Forward work.
  *
  *   ?code=99213&npi=1881777464&class=professional&sort=rate_desc&page=2&rate=179548-141637021
+ *
+ * `file` names an uploaded file to read instead of the one the index points to; see useFileId.
  */
 export function useSearchState() {
   const [params, setParams] = useSearchParams()
@@ -36,10 +38,15 @@ export function useSearchState() {
   /** Starts a new search. Everything that depended on the old one is cleared. */
   const submit = useCallback(
     (next: ValidSearch) => {
-      const fresh = new URLSearchParams({ code: next.code })
-      if (next.npi) fresh.set('npi', next.npi)
-      if (next.ein) fresh.set('ein', next.ein)
-      setParams(fresh)
+      setParams((current) => {
+        const fresh = new URLSearchParams({ code: next.code })
+        if (next.npi) fresh.set('npi', next.npi)
+        if (next.ein) fresh.set('ein', next.ein)
+        // A new search is still a search of the same file.
+        const file = current.get('file')
+        if (file) fresh.set('file', file)
+        return fresh
+      })
     },
     [setParams],
   )
@@ -96,5 +103,23 @@ export function useSearchState() {
     [setParams],
   )
 
-  return { search, selectedRate, submit, refine, clearProviderFilter, selectRate }
+  /**
+   * Switches to another file; null is the one the index points to. The code carries over,
+   * since looking the same code up in two files is the reason to switch. Providers, pages and
+   * the open rate belong to the file being left.
+   */
+  const selectFile = useCallback(
+    (id: number | null) => {
+      setParams((current) => {
+        const next = new URLSearchParams()
+        const code = current.get('code')
+        if (code) next.set('code', code)
+        if (id !== null) next.set('file', String(id))
+        return next
+      })
+    },
+    [setParams],
+  )
+
+  return { search, selectedRate, submit, refine, clearProviderFilter, selectRate, selectFile }
 }

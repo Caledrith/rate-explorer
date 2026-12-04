@@ -237,9 +237,11 @@ data class NpiList(
 )
 
 data class SourceRef(
-    val indexFileName: String,
-    val indexUrl: String,
-    val reportingStructureIndex: Int,
+    /** "index" or "upload". The three index fields are null for an upload. */
+    val origin: String,
+    val indexFileName: String?,
+    val indexUrl: String?,
+    val reportingStructureIndex: Int?,
     val planGroupLabel: String?,
     val planCount: Int,
     val fileName: String,
