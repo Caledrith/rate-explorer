@@ -34,7 +34,7 @@ class ApiTest {
         fun load() {
             database = TestDatabase.fresh()
             val config = TestDatabase.config(Fixtures.indexUrl)
-            loaded = AppServices(database, IngestionService(config, database).also { it.runNow() })
+            loaded = AppServices(config, database, IngestionService(config, database).also { it.runNow() })
         }
 
         @JvmStatic

@@ -1,11 +1,13 @@
 package explorer
 
+import explorer.api.fileRoutes
 import explorer.api.installHttp
 import explorer.api.searchRoutes
 import explorer.api.statusRoutes
 import explorer.config.AppConfig
 import explorer.db.Database
 import explorer.ingest.IngestionService
+import explorer.ingest.UploadService
 import explorer.search.SearchRepository
 import explorer.search.SearchService
 import explorer.source.SourceFileRepository
@@ -22,10 +24,12 @@ import java.sql.SQLTransientConnectionException
 
 /** The long-lived objects the routes depend on, built once at startup. */
 class AppServices(
+    config: AppConfig,
     val database: Database,
     val ingestion: IngestionService,
 ) {
     val sourceFiles = SourceFileRepository(database.jdbi)
+    val uploads = UploadService(config, ingestion, sourceFiles)
     val search = SearchService(SearchRepository(database.jdbi), ingestion::activeFileUrl)
 }
 
@@ -34,7 +38,7 @@ fun main() {
     val database = Database(config.db)
     migrateOnceDatabaseIsUp(database)
 
-    val services = AppServices(database, IngestionService(config, database))
+    val services = AppServices(config, database, IngestionService(config, database))
     // The server answers immediately; the rate file loads in the background and
     // /api/status reports progress, success or failure.
     services.ingestion.startAsync()
@@ -74,6 +78,7 @@ fun Application.module(services: AppServices) {
     routing {
         statusRoutes(services.ingestion, services.sourceFiles)
         searchRoutes(services.search)
+        fileRoutes(services.uploads, services.sourceFiles)
     }
 }
 

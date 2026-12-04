@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 async function searchFor(page: Page, fields: { code?: string; npi?: string; ein?: string }) {
   if (fields.code !== undefined) await page.getByLabel(/Billing code/).fill(fields.code)
@@ -292,4 +293,49 @@ test('an open rate sits beside the list only where the list still has room', asy
   await page.keyboard.press('Escape')
   await expect(panel).toBeHidden()
   await expect(filedUnderHeading).toBeVisible()
+})
+
+test('a rate file uploaded from the browser can be searched, traced and removed', async ({
+  page,
+}) => {
+  // The fixture under another publisher's name: a different file with the same rates.
+  const text = readFileSync('../backend/src/test/resources/fixtures/in-network.json', 'utf8')
+  const second = text.replace('Example Health Plan', 'Second Health Plan')
+  const chooser = page.getByLabel('Rate file to upload')
+
+  await chooser.setInputFiles({
+    name: 'second-plan.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(second),
+  })
+
+  // The upload becomes the file being read, and the address says so.
+  await expect(page).toHaveURL(/file=\d+/)
+  await expect(page.getByText(/what Second Health Plan has agreed to pay/)).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Rate file' })).toContainText('second-plan.json')
+
+  await searchFor(page, { code: '99213' })
+  await expect(page).toHaveURL(/code=99213.*file=\d+/)
+  await expect(page.getByRole('heading', { name: 'Gamma Health' })).toBeVisible()
+  await page.getByRole('listitem').filter({ hasText: 'Gamma Health' }).getByRole('button').click()
+  const panel = page.getByRole('complementary', { name: 'Why this matched' })
+  await panel.getByText('Source files').click()
+  await expect(panel).toContainText('second-plan.json')
+  await page.keyboard.press('Escape')
+
+  // A file cut off part way is refused with the reason, and the upload in use stays in use.
+  await chooser.setInputFiles({
+    name: 'cut-off.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(second.slice(0, second.length / 2)),
+  })
+  await expect(page.getByRole('alert')).toContainText('cut-off.json was not loaded')
+  await expect(page).toHaveURL(/file=\d+/)
+
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.getByRole('button', { name: 'Remove this file' }).click()
+  await expect(page).not.toHaveURL(/file=/)
+  await expect(page.getByRole('combobox', { name: 'Rate file' })).toHaveCount(0)
+  // Back on the file from the index, with the code kept.
+  await expect(page.getByRole('heading', { name: 'Gamma Health' })).toBeVisible()
 })

@@ -10,7 +10,7 @@ import explorer.toc.IndexFormatException
 import explorer.toc.IndexUnavailableException
 import explorer.toc.NoRateFileException
 import explorer.toc.RateFileSelector
-import explorer.toc.SelectedRateFile
+import explorer.toc.ReportingPlan
 import explorer.toc.TocClient
 import org.slf4j.LoggerFactory
 import java.io.EOFException
@@ -22,12 +22,15 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.SQLException
+import java.sql.Types
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipException
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 
 enum class IngestPhase { FETCHING_INDEX, DOWNLOADING, PARSING, INDEXING }
 
@@ -56,6 +59,35 @@ sealed interface IngestState {
     ) : IngestState
 }
 
+/** What became of a file sent from the browser. */
+sealed interface UploadOutcome {
+    /** [created] is false when the same bytes were already loaded and nothing was read again. */
+    data class Loaded(
+        val sourceFileId: Long,
+        val created: Boolean,
+    ) : UploadOutcome
+
+    /** Another file is being read into the database; loads run one at a time. */
+    data object Busy : UploadOutcome
+
+    data class Rejected(
+        val kind: IngestErrorKind,
+        val message: String,
+    ) : UploadOutcome
+}
+
+/** Where a file came from, as recorded with it. An upload has no index, structure or plans. */
+private data class FileSource(
+    val origin: String,
+    val indexUrl: String?,
+    val structureIndex: Int?,
+    val planGroupLabel: String?,
+    val plans: List<ReportingPlan>,
+    val fileUrl: String,
+    val fileName: String,
+    val description: String?,
+)
+
 /**
  * Runs the pipeline index -> rate file -> database and reports where it is.
  *
@@ -77,6 +109,9 @@ class IngestionService(
     private val bytesDone = AtomicLong()
     private val bytesTotal = AtomicLong(-1)
     private val fileName = AtomicReference<String?>(null)
+
+    /** Row ids are handed out from the highest one in use, so only one file is read in at a time. */
+    private val loadLock = ReentrantLock()
 
     fun state(): IngestState =
         if (running.get()) {
@@ -107,6 +142,43 @@ class IngestionService(
         return state()
     }
 
+    /**
+     * Loads a file received from the browser, already saved at [path]. It runs on the calling
+     * thread and leaves the status of the configured file alone: an upload that fails says so
+     * to the person who sent it and changes nothing for anyone else.
+     */
+    fun loadUpload(
+        path: Path,
+        uploadedName: String,
+        sha256: String,
+    ): UploadOutcome {
+        val url = uploadUrl(sha256)
+        sourceFileId(url)?.let { return UploadOutcome.Loaded(it, created = false) }
+        if (!loadLock.tryLock()) return UploadOutcome.Busy
+        return try {
+            val source =
+                FileSource(
+                    origin = "upload",
+                    indexUrl = null,
+                    structureIndex = null,
+                    planGroupLabel = null,
+                    plans = emptyList(),
+                    fileUrl = url,
+                    fileName = uploadedName,
+                    description = null,
+                )
+            val id = load(path, source, reportProgress = false)
+            log.info("Loaded upload {} as source_file {}", uploadedName, id)
+            UploadOutcome.Loaded(id, created = true)
+        } catch (e: Throwable) {
+            val failure = classify(e, uploadedName)
+            log.warn("Upload {} was not loaded ({}): {}", uploadedName, failure.kind, failure.message)
+            UploadOutcome.Rejected(failure.kind, failure.message)
+        } finally {
+            loadLock.unlock()
+        }
+    }
+
     private fun runGuarded(force: Boolean) {
         try {
             enter(IngestPhase.FETCHING_INDEX, total = null)
@@ -115,7 +187,7 @@ class IngestionService(
         } catch (e: Throwable) {
             // Throwable, not Exception: running out of memory on a huge file must also end in
             // a visible failure rather than a status stuck on "loading".
-            val failure = classify(e)
+            val failure = classify(e, fileName.get())
             log.error("Ingestion failed ({}): {}", failure.kind, failure.message, e)
             // Keep serving data from an earlier successful load if there is one.
             val previous = terminal.get() as? IngestState.Ready
@@ -134,7 +206,7 @@ class IngestionService(
                 val problem = if (e is IOException) IndexUnavailableException("The index file could not be fetched. ${e.message}", e) else e
                 // The index is unreachable or unusable. Data loaded from it earlier is still good.
                 val existing = latestSourceFileForIndex(config.indexUrl) ?: throw problem
-                val warning = "The index could not be checked (${classify(problem).message}); showing the file loaded earlier."
+                val warning = "The index could not be checked (${classify(problem, null).message}); showing the file loaded earlier."
                 log.warn(warning)
                 activeUrl.set(existing.fileUrl)
                 return IngestState.Ready(existing.id, warning)
@@ -160,7 +232,18 @@ class IngestionService(
                 bytesTotal.set(total ?: -1)
             }
 
-        val id = load(path, selected)
+        val source =
+            FileSource(
+                origin = "index",
+                indexUrl = config.indexUrl,
+                structureIndex = selected.structureIndex,
+                planGroupLabel = selected.planGroupLabel,
+                plans = selected.plans,
+                fileUrl = selected.url.toString(),
+                fileName = selected.fileName,
+                description = selected.description,
+            )
+        val id = loadLock.withLock { load(path, source, reportProgress = true) }
         activeUrl.set(selected.url.toString())
         log.info("Loaded {} as source_file {}", selected.fileName, id)
         return IngestState.Ready(id)
@@ -168,17 +251,18 @@ class IngestionService(
 
     private fun load(
         path: Path,
-        selected: SelectedRateFile,
+        source: FileSource,
+        reportProgress: Boolean,
     ): Long {
         val sourceFileId =
             database.dataSource.connection.use { connection ->
                 connection.autoCommit = false
                 try {
                     // Replacing a file is delete-then-insert in one transaction; cascades remove its old rows.
-                    connection.update("delete from source_file where file_url = ?", selected.url.toString())
-                    val id = insertSourceFile(connection, selected, Files.size(path))
-                    insertPlans(connection, id, selected)
-                    copyRates(connection, id, path)
+                    connection.update("delete from source_file where file_url = ?", source.fileUrl)
+                    val id = insertSourceFile(connection, source, Files.size(path))
+                    insertPlans(connection, id, source.plans)
+                    copyRates(connection, id, path, reportProgress)
                     connection.commit()
                     id
                 } catch (e: Throwable) {
@@ -198,6 +282,7 @@ class IngestionService(
         connection: Connection,
         sourceFileId: Long,
         path: Path,
+        reportProgress: Boolean,
     ) {
         val stats = IngestStats()
         val normalizer =
@@ -209,10 +294,10 @@ class IngestionService(
             )
         val loader = BulkLoader(connection, sourceFileId)
 
-        enter(IngestPhase.PARSING, total = Files.size(path))
+        if (reportProgress) enter(IngestPhase.PARSING, total = Files.size(path))
         val parseStarted = System.nanoTime()
         val header =
-            open(path).use { input ->
+            open(path, reportProgress).use { input ->
                 InNetworkStreamParser().parse(
                     input,
                     object : RateFileHandler {
@@ -235,7 +320,14 @@ class IngestionService(
         val indexStarted = System.nanoTime()
         log.info("Parsed and copied {} prices in {} ms", stats.prices, (indexStarted - parseStarted) / 1_000_000)
 
-        enter(IngestPhase.INDEXING, total = null)
+        if (reportProgress) enter(IngestPhase.INDEXING, total = null)
+        // The rows just copied are invisible to the planner until they are analyzed, and the
+        // statistics it does have describe the files loaded before. Left alone, a large file
+        // loaded after a small one is derived with plans sized for the small one, which takes
+        // minutes instead of seconds.
+        for (table in listOf("provider_group", "billing_item", "price_record")) {
+            connection.update("analyze $table")
+        }
         connection.update(DERIVE_PROVIDERS, sourceFileId)
         connection.update(BUILD_CODE_CATALOG, sourceFileId)
         connection.update(
@@ -250,20 +342,26 @@ class IngestionService(
         log.info("Derived providers and the code catalog in {} ms", (System.nanoTime() - indexStarted) / 1_000_000)
     }
 
-    /** Opens the cached file, counting compressed bytes read so progress matches the file size. */
-    private fun open(path: Path): InputStream {
-        val counting =
-            object : FilterInputStream(Files.newInputStream(path).buffered(1 shl 16)) {
-                override fun read(): Int = super.read().also { if (it >= 0) bytesDone.incrementAndGet() }
-
-                override fun read(
-                    b: ByteArray,
-                    off: Int,
-                    len: Int,
-                ): Int = super.read(b, off, len).also { if (it > 0) bytesDone.addAndGet(it.toLong()) }
-            }
+    /** Opens the saved file, counting compressed bytes read so progress matches the file size. */
+    private fun open(
+        path: Path,
+        reportProgress: Boolean,
+    ): InputStream {
+        val file = Files.newInputStream(path).buffered(1 shl 16)
+        val counting = if (reportProgress) countingBytes(file) else file
         return if (path.fileName.toString().endsWith(".gz")) GZIPInputStream(counting, 1 shl 16) else counting
     }
+
+    private fun countingBytes(file: InputStream): InputStream =
+        object : FilterInputStream(file) {
+            override fun read(): Int = super.read().also { if (it >= 0) bytesDone.incrementAndGet() }
+
+            override fun read(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ): Int = super.read(b, off, len).also { if (it > 0) bytesDone.addAndGet(it.toLong()) }
+        }
 
     private fun enter(
         next: IngestPhase,
@@ -301,26 +399,27 @@ class IngestionService(
 
     private fun insertSourceFile(
         connection: Connection,
-        selected: SelectedRateFile,
+        source: FileSource,
         byteSize: Long,
     ): Long =
         connection
             .prepareStatement(
                 """
-                insert into source_file (index_url, reporting_structure_index, plan_group_label, plan_count,
+                insert into source_file (origin, index_url, reporting_structure_index, plan_group_label, plan_count,
                                          file_url, file_name, file_description, byte_size)
-                values (?, ?, ?, ?, ?, ?, ?, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 returning id
                 """.trimIndent(),
             ).use { statement ->
-                statement.setString(1, config.indexUrl)
-                statement.setInt(2, selected.structureIndex)
-                statement.setString(3, selected.planGroupLabel)
-                statement.setInt(4, selected.plans.size)
-                statement.setString(5, selected.url.toString())
-                statement.setString(6, selected.fileName)
-                statement.setString(7, selected.description)
-                statement.setLong(8, byteSize)
+                statement.setString(1, source.origin)
+                statement.setString(2, source.indexUrl)
+                statement.setObject(3, source.structureIndex, Types.INTEGER)
+                statement.setString(4, source.planGroupLabel)
+                statement.setInt(5, source.plans.size)
+                statement.setString(6, source.fileUrl)
+                statement.setString(7, source.fileName)
+                statement.setString(8, source.description)
+                statement.setLong(9, byteSize)
                 statement.executeQuery().use { rows ->
                     rows.next()
                     rows.getLong(1)
@@ -330,13 +429,13 @@ class IngestionService(
     private fun insertPlans(
         connection: Connection,
         sourceFileId: Long,
-        selected: SelectedRateFile,
+        plans: List<ReportingPlan>,
     ) {
         connection
             .prepareStatement(
                 "insert into plan (source_file_id, plan_name, plan_id_type, plan_id, plan_market_type) values (?, ?, ?, ?, ?)",
             ).use { statement ->
-                selected.plans.filter { !it.planName.isNullOrBlank() }.forEach { plan ->
+                plans.filter { !it.planName.isNullOrBlank() }.forEach { plan ->
                     statement.setLong(1, sourceFileId)
                     statement.setString(2, plan.planName)
                     statement.setString(3, plan.planIdType)
@@ -348,9 +447,11 @@ class IngestionService(
             }
     }
 
-    private fun classify(e: Throwable): IngestState.Failed {
-        val name = fileName.get()
-        return when (e) {
+    private fun classify(
+        e: Throwable,
+        name: String?,
+    ): IngestState.Failed =
+        when (e) {
             is NoRateFileException, is IndexFormatException, is IndexUnavailableException ->
                 IngestState.Failed(IngestErrorKind.INDEX, e.message ?: "The index file could not be used.", name)
             is FetchException -> IngestState.Failed(IngestErrorKind.FETCH, e.message ?: "The download failed.", name)
@@ -372,14 +473,16 @@ class IngestionService(
             is IOException -> IngestState.Failed(IngestErrorKind.FETCH, e.message ?: e.javaClass.simpleName, name)
             else -> IngestState.Failed(IngestErrorKind.UNEXPECTED, e.message ?: e.javaClass.simpleName, name)
         }
-    }
 
-    private companion object {
+    companion object {
+        /** The file_url an upload is stored under: its content, not where it came from, identifies it. */
+        fun uploadUrl(sha256: String): String = "upload:$sha256"
+
         /**
          * One row per tax ID. The name shown is the spelling used by the most provider groups;
          * ties go to the first in byte order so the choice is stable.
          */
-        val DERIVE_PROVIDERS =
+        private val DERIVE_PROVIDERS =
             """
             insert into provider (source_file_id, tin, tin_type, name, name_count)
             select distinct on (tin)
@@ -393,7 +496,7 @@ class IngestionService(
             """.trimIndent()
 
         /** One row per searchable code, with the type and names of the item filed under the code itself, if any. */
-        val BUILD_CODE_CATALOG =
+        private val BUILD_CODE_CATALOG =
             """
             insert into code_catalog (source_file_id, code, code_type, name, description, provider_count)
             select pr.source_file_id,
@@ -409,7 +512,7 @@ class IngestionService(
             group by pr.source_file_id, pr.search_code
             """.trimIndent()
 
-        val UPDATE_SOURCE_FILE =
+        private val UPDATE_SOURCE_FILE =
             """
             update source_file
             set reporting_entity_name = ?, reporting_entity_type = ?, schema_version = ?,

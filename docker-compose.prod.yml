@@ -8,6 +8,8 @@
 #     The API and the database publish no ports, and the database sits on a network with
 #     no route out.
 #   - DB_PASSWORD has no default.
+#   - Uploading rate files is off unless UPLOADS_ENABLED=true: the app has no sign-in, so on a
+#     reachable host anyone could fill the database.
 #   - Every container runs without root privileges, on a read-only filesystem, with memory,
 #     CPU and process limits and bounded logs, and comes back after a reboot.
 #
@@ -41,6 +43,7 @@ services:
     <<: *locked-down
     environment:
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      UPLOADS_ENABLED: ${UPLOADS_ENABLED:-false}
       # The JVM sizes its heap from the container's memory limit, not the host's.
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60
     ports: !reset []

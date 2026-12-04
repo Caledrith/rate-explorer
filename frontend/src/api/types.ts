@@ -9,9 +9,12 @@ export type SortOrder = 'name' | 'rate_asc' | 'rate_desc'
 
 export interface SourceFile {
   id: number
-  indexUrl: string
-  indexFileName: string
-  reportingStructureIndex: number
+  /** index: the file the configured index points to. upload: one sent from a browser. */
+  origin: 'index' | 'upload'
+  /** The three index fields are null for an upload, which has no index. */
+  indexUrl: string | null
+  indexFileName: string | null
+  reportingStructureIndex: number | null
   planGroupLabel: string | null
   planCount: number
   fileUrl: string
@@ -37,6 +40,13 @@ export interface StatusResponse {
   error: { kind: 'index' | 'fetch' | 'parse' | 'database' | 'unexpected'; message: string } | null
   warning: string | null
   file: SourceFile | null
+}
+
+/** The uploaded files, and whether this server takes uploads at all. */
+export interface FilesResponse {
+  uploads: SourceFile[]
+  uploadsEnabled: boolean
+  maxUploadBytes: number
 }
 
 // ---- Search ----
@@ -188,9 +198,10 @@ export interface RateDetail {
   npis: NpiList
   otherNpis: NpiList
   source: {
-    indexFileName: string
-    indexUrl: string
-    reportingStructureIndex: number
+    origin: SourceFile['origin']
+    indexFileName: string | null
+    indexUrl: string | null
+    reportingStructureIndex: number | null
     planGroupLabel: string | null
     planCount: number
     fileName: string

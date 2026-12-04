@@ -18,6 +18,9 @@ data class AppConfig(
     val indexUrl: String,
     val planNameContains: String,
     val cacheDir: Path,
+    /** Whether rate files may be sent from the browser. There is no sign-in, so a shared host turns this off. */
+    val uploadsEnabled: Boolean = true,
+    val maxUploadBytes: Long = DEFAULT_MAX_UPLOAD_MB * BYTES_PER_MB,
 ) {
     companion object {
         /** The Transparency in Coverage index named in the assignment. */
@@ -26,6 +29,9 @@ data class AppConfig(
 
         /** Selects the Ambetter reporting structure, whose in-network file is the smaller of the two. */
         const val DEFAULT_PLAN_NAME_CONTAINS = "Ambetter"
+
+        const val DEFAULT_MAX_UPLOAD_MB = 1024L
+        private const val BYTES_PER_MB = 1024L * 1024L
 
         fun fromEnv(env: Map<String, String> = System.getenv()): AppConfig {
             fun value(name: String): String? = env[name]?.trim()?.takeIf { it.isNotEmpty() }
@@ -41,6 +47,9 @@ data class AppConfig(
                 indexUrl = value("INDEX_URL") ?: DEFAULT_INDEX_URL,
                 planNameContains = value("PLAN_NAME_CONTAINS") ?: DEFAULT_PLAN_NAME_CONTAINS,
                 cacheDir = Path.of(value("CACHE_DIR") ?: "data/cache"),
+                uploadsEnabled = value("UPLOADS_ENABLED")?.lowercase() !in setOf("false", "0", "no", "off"),
+                maxUploadBytes =
+                    (value("MAX_UPLOAD_MB")?.toLongOrNull()?.takeIf { it > 0 } ?: DEFAULT_MAX_UPLOAD_MB) * BYTES_PER_MB,
             )
         }
     }

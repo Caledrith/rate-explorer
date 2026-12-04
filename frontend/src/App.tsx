@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
-import { useStatus } from './api/queries.ts'
+import { useFileId, useFiles, useStatus } from './api/queries.ts'
 import type { SourceFile } from './api/types.ts'
+import { Button, Notice } from './components/ui.tsx'
+import { FileBar } from './features/files/FileBar.tsx'
 import { useOpenRate } from './features/detail/useOpenRate.ts'
 import { ResultsView } from './features/results/ResultsView.tsx'
 import { SearchForm } from './features/search/SearchForm.tsx'
@@ -10,12 +12,20 @@ import { DataReport, Welcome } from './features/status/DataReport.tsx'
 
 export default function App() {
   const status = useStatus()
-  const { search, selectedRate, submit, refine, clearProviderFilter, selectRate } = useSearchState()
+  const files = useFiles()
+  const { search, selectedRate, submit, refine, clearProviderFilter, selectRate, selectFile } =
+    useSearchState()
 
   // What is drawn follows the address bar through a cross-fade; see useOpenRate.
   const openRate = useOpenRate(selectedRate)
 
-  const file = status.data?.state === 'ready' ? status.data.file : null
+  // The file being read: an upload when the address names one, else the file from the index.
+  const defaultFile = status.data?.state === 'ready' ? status.data.file : null
+  const uploadId = useFileId()
+  const upload = files.data?.uploads.find((candidate) => candidate.id === uploadId) ?? null
+  const file = uploadId === null ? defaultFile : upload
+  // A link to an upload that has since been removed, or that this server never had.
+  const uploadMissing = uploadId !== null && !upload && (files.data !== undefined || files.isError)
 
   const about = useRef<HTMLDetailsElement>(null)
   function showAbout() {
@@ -34,6 +44,21 @@ export default function App() {
   const [startShown, setStartShown] = useState(false)
   if (start && !search && !startShown) setStartShown(true)
 
+  // What a loaded file shows: the results of the search in the address bar, or the start screen.
+  const searchable = search ? (
+    <ResultsView
+      search={search}
+      selectedRate={openRate}
+      onSearchCode={(code) => submit({ code })}
+      onRefine={refine}
+      onClearProvider={clearProviderFilter}
+      onSelectRate={selectRate}
+      before={startShown ? start : undefined}
+    />
+  ) : (
+    start
+  )
+
   return (
     <div className="flex min-h-dvh flex-col">
       <header className={`border-b border-line bg-surface ${behindPanel}`}>
@@ -46,7 +71,15 @@ export default function App() {
           </a>
           <SearchForm applied={search} ready={ready} onSubmit={submit} />
           <StatusText
-            state={status.data?.state}
+            state={
+              uploadId === null
+                ? status.data?.state
+                : upload
+                  ? 'ready'
+                  : uploadMissing
+                    ? 'failed'
+                    : 'loading'
+            }
             unreachable={status.isError}
             file={file}
             onShowFile={showAbout}
@@ -54,31 +87,50 @@ export default function App() {
         </div>
       </header>
 
+      {!(status.isError && !status.data) && (
+        <div className={behindPanel}>
+          <FileBar
+            files={files.data}
+            defaultFile={defaultFile}
+            selectedId={upload?.id ?? null}
+            onSelect={selectFile}
+          />
+        </div>
+      )}
+
       <main className="flex-1 px-4 py-5 md:px-8">
         {status.isError && !status.data ? (
           <ServerUnreachable onRetry={() => void status.refetch()} />
-        ) : !status.data ? null : status.data.state === 'failed' ? (
+        ) : !status.data ? null : uploadMissing ? (
+          <Notice
+            title="That file is not loaded"
+            actions={<Button onClick={() => selectFile(null)}>Use the file from the index</Button>}
+          >
+            <p>
+              This link points to an uploaded rate file that is not on the server. It may have been
+              removed since the link was made.
+            </p>
+          </Notice>
+        ) : uploadId !== null ? (
+          // An upload is searchable whatever became of the file from the index.
+          file && searchable
+        ) : status.data.state === 'failed' ? (
           <FileFailed status={status.data} />
         ) : !file ? (
           <FileLoading status={status.data} />
-        ) : search ? (
-          <ResultsView
-            search={search}
-            selectedRate={openRate}
-            onSearchCode={(code) => submit({ code })}
-            onRefine={refine}
-            onClearProvider={clearProviderFilter}
-            onSelectRate={selectRate}
-            before={startShown ? start : undefined}
-          />
         ) : (
-          start
+          searchable
         )}
       </main>
 
       {file && (
         <div className={behindPanel}>
-          <DataReport file={file} warning={status.data?.warning ?? null} detailsRef={about} />
+          <DataReport
+            file={file}
+            // The warning is about the file from the index, so it is not shown over an upload.
+            warning={uploadId === null ? (status.data?.warning ?? null) : null}
+            detailsRef={about}
+          />
         </div>
       )}
     </div>
@@ -105,14 +157,16 @@ function StatusText({
         : 'Loading rate file'
   const bad = unreachable || state === 'failed'
   // Which file, in a few words: the plans it covers and its date. The rest is one click away.
-  const which = file
-    ? [
-        file.planGroupLabel && `${file.planGroupLabel} plans`,
-        file.lastUpdatedOn && `dated ${file.lastUpdatedOn}`,
-      ]
-        .filter(Boolean)
-        .join(', ')
-    : ''
+  const which = !file
+    ? ''
+    : file.origin === 'upload'
+      ? file.fileName
+      : [
+          file.planGroupLabel && `${file.planGroupLabel} plans`,
+          file.lastUpdatedOn && `dated ${file.lastUpdatedOn}`,
+        ]
+          .filter(Boolean)
+          .join(', ')
   return (
     <span
       role="status"

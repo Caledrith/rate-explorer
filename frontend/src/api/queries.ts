@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, getJson, postJson, withQuery } from './client.ts'
-import type { CodeInfo, RateDetail, SearchResponse, SortOrder, StatusResponse } from './types.ts'
+import { useSearchParams } from 'react-router'
+import { ApiError, deleteRequest, getJson, postJson, withQuery } from './client.ts'
+import type {
+  CodeInfo,
+  FilesResponse,
+  RateDetail,
+  SearchResponse,
+  SortOrder,
+  StatusResponse,
+} from './types.ts'
 
 /** A search as the API takes it. Values are already validated and normalized. */
 export interface SearchParams {
@@ -29,9 +37,43 @@ export function useStatus() {
   })
 }
 
+/**
+ * The uploaded file being read, from `file` in the address bar, or null for the file the
+ * index points to. Every request below follows it, so a shared link opens the same file.
+ */
+export function useFileId(): number | null {
+  const [params] = useSearchParams()
+  const id = Number(params.get('file'))
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+
+/** The uploaded files and whether this server accepts more. */
+export function useFiles() {
+  return useQuery<FilesResponse, ApiError>({
+    queryKey: ['files'],
+    queryFn: ({ signal }) => getJson('/api/files', signal),
+  })
+}
+
+/** Removes an uploaded file from the server and from the list on screen. */
+export function useRemoveUpload() {
+  const queryClient = useQueryClient()
+  return useMutation<void, ApiError, number>({
+    mutationFn: (id) => deleteRequest(`/api/files/${id}`),
+    onSuccess: (_, id) => {
+      queryClient.setQueryData<FilesResponse>(
+        ['files'],
+        (files) => files && { ...files, uploads: files.uploads.filter((file) => file.id !== id) },
+      )
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['files'] }),
+  })
+}
+
 export function useSearch(params: SearchParams | null) {
+  const file = useFileId()
   return useQuery<SearchResponse, ApiError>({
-    queryKey: ['search', params],
+    queryKey: ['search', file, params],
     enabled: params !== null,
     queryFn: ({ signal }) =>
       getJson(
@@ -44,6 +86,7 @@ export function useSearch(params: SearchParams | null) {
           sort: params!.sort,
           page: params!.page,
           pageSize: PAGE_SIZE,
+          file,
         }),
         signal,
       ),
@@ -55,10 +98,12 @@ export function useSearch(params: SearchParams | null) {
 }
 
 export function useRateDetail(id: string | null) {
+  const file = useFileId()
   return useQuery<RateDetail, ApiError>({
-    queryKey: ['rate', id],
+    queryKey: ['rate', file, id],
     enabled: id !== null,
-    queryFn: ({ signal }) => getJson(`/api/rates/${encodeURIComponent(id!)}`, signal),
+    queryFn: ({ signal }) =>
+      getJson(withQuery(`/api/rates/${encodeURIComponent(id!)}`, { file }), signal),
     // Moving from one rate to another keeps the first on screen until the second arrives.
     placeholderData: (previous) => previous,
   })
@@ -66,10 +111,11 @@ export function useRateDetail(id: string | null) {
 
 /** Codes in the file starting with what has been typed; the most common codes when nothing has. */
 export function useCodeSuggestions(prefix: string, enabled: boolean) {
+  const file = useFileId()
   return useQuery<CodeInfo[], ApiError>({
-    queryKey: ['codes', prefix],
+    queryKey: ['codes', file, prefix],
     enabled,
-    queryFn: ({ signal }) => getJson(withQuery('/api/codes', { prefix, limit: 8 }), signal),
+    queryFn: ({ signal }) => getJson(withQuery('/api/codes', { prefix, limit: 8, file }), signal),
     staleTime: Infinity,
     // While the next prefix loads, the list keeps showing the last one instead of blinking shut.
     placeholderData: (previous) => previous,

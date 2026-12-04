@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { vi } from 'vitest'
 import type {
+  FilesResponse,
   ProviderResult,
   RateDetail,
   RateLine,
@@ -28,10 +29,15 @@ export function mockApi(replies: Record<string, Reply>) {
     calls.push(`${method} ${url}`)
     const path = url.split('?')[0]!
     const reply =
-      replies[`${method} ${url}`] ?? replies[url] ?? replies[`${method} ${path}`] ?? replies[path]
+      replies[`${method} ${url}`] ??
+      replies[url] ??
+      replies[`${method} ${path}`] ??
+      replies[path] ??
+      // Unless a test says otherwise, the server has no uploads and takes none.
+      (path === '/api/files' && method === 'GET' ? { body: noUploads } : undefined)
     if (!reply) throw new TypeError(`Unexpected request in test: ${method} ${url}`)
     const { status = 200, body } = typeof reply === 'function' ? await reply() : reply
-    return new Response(JSON.stringify(body), {
+    return new Response(status === 204 ? null : JSON.stringify(body), {
       status,
       headers: { 'Content-Type': 'application/json' },
     })
@@ -62,8 +68,15 @@ export function renderApp(ui: ReactElement, route = '/') {
 
 // ---- Sample data in the API's shape ----
 
+export const noUploads: FilesResponse = {
+  uploads: [],
+  uploadsEnabled: false,
+  maxUploadBytes: 1024 * 1024 * 1024,
+}
+
 export const sourceFile: SourceFile = {
   id: 1,
+  origin: 'index',
   indexUrl: 'https://example.test/index.json',
   indexFileName: 'index.json',
   reportingStructureIndex: 0,
@@ -87,6 +100,22 @@ export const sourceFile: SourceFile = {
     pricesMatchedByAdditionalInformation: 2,
     skippedNpis: 1,
   },
+}
+
+/** A second file, sent from a browser. */
+export const uploadedFile: SourceFile = {
+  ...sourceFile,
+  id: 7,
+  origin: 'upload',
+  indexUrl: null,
+  indexFileName: null,
+  reportingStructureIndex: null,
+  planGroupLabel: null,
+  planCount: 0,
+  fileUrl: 'upload:abc123',
+  fileName: 'mine.json',
+  fileDescription: null,
+  reportingEntityName: 'Second Health Plan',
 }
 
 export const readyStatus: StatusResponse = {
@@ -235,6 +264,7 @@ export function rateDetail(overrides: Partial<RateDetail> = {}): RateDetail {
     npis: { total: 1, values: ['1111111111'] },
     otherNpis: { total: 1, values: ['2222222222'] },
     source: {
+      origin: 'index',
       indexFileName: sourceFile.indexFileName,
       indexUrl: sourceFile.indexUrl,
       reportingStructureIndex: 0,

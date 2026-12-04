@@ -17,15 +17,29 @@ class SearchService(
     /** URL of the rate file to search; null until a load has succeeded. */
     private val activeFileUrl: () -> String?,
 ) {
-    /** Opens a snapshot on the active file. Everything a request reads goes through one of these. */
-    private fun <T> readActiveFile(block: (db: SearchQueries, sourceFileId: Long) -> T): T {
+    /**
+     * Opens a snapshot on one file. Everything a request reads goes through one of these.
+     * [file] is the id of a loaded file, as the file list gives it; without one the request
+     * is about the file the configured index points to.
+     */
+    private fun <T> readFile(
+        file: String?,
+        block: (db: SearchQueries, sourceFileId: Long) -> T,
+    ): T {
+        if (!file.isNullOrBlank()) {
+            val id = file.trim().toLongOrNull() ?: throw NotFoundException(FILE_GONE)
+            return repository.read { db -> if (db.hasSourceFile(id)) block(db, id) else throw NotFoundException(FILE_GONE) }
+        }
         val url = activeFileUrl() ?: throw NotReadyException()
         return repository.read { db -> block(db, db.sourceFileId(url) ?: throw NotReadyException()) }
     }
 
-    fun search(params: Map<String, String?>): SearchResponse {
+    fun search(
+        params: Map<String, String?>,
+        file: String? = null,
+    ): SearchResponse {
         val query = InputNormalizer.parse(params)
-        return readActiveFile { db, sourceFileId -> search(db, sourceFileId, query) }
+        return readFile(file) { db, sourceFileId -> search(db, sourceFileId, query) }
     }
 
     private fun search(
@@ -88,6 +102,7 @@ class SearchService(
     fun codes(
         prefix: String?,
         limit: Int?,
+        file: String? = null,
     ): List<CodeInfo> {
         val cleaned =
             prefix
@@ -96,11 +111,14 @@ class SearchService(
                 .orEmpty()
                 .filter(Char::isLetterOrDigit)
                 .take(7)
-        return readActiveFile { db, sourceFileId -> db.codes(sourceFileId, cleaned, (limit ?: 10).coerceIn(1, 50)) }
+        return readFile(file) { db, sourceFileId -> db.codes(sourceFileId, cleaned, (limit ?: 10).coerceIn(1, 50)) }
     }
 
     /** [id] is the handle a search result gave for one rate. */
-    fun detail(id: String): RateDetail = readActiveFile { db, sourceFileId -> detail(db, sourceFileId, id) }
+    fun detail(
+        id: String,
+        file: String? = null,
+    ): RateDetail = readFile(file) { db, sourceFileId -> detail(db, sourceFileId, id) }
 
     private fun detail(
         db: SearchQueries,
@@ -170,6 +188,7 @@ class SearchService(
             otherNpis = npiList(otherNpis),
             source =
                 SourceRef(
+                    origin = source.origin,
                     indexFileName = source.indexFileName,
                     indexUrl = source.indexUrl,
                     reportingStructureIndex = source.reportingStructureIndex,
@@ -290,6 +309,7 @@ class SearchService(
         private const val CLOSEST_CODES = 5
         private const val SAMPLE_ITEM_NAMES = 5
         private const val NPI_LIST_LIMIT = 200
+        private const val FILE_GONE = "That file is not loaded. It may have been removed."
 
         /** Whole-percent difference of [rate] from [median]; null when the median is zero. */
         fun percentDifference(

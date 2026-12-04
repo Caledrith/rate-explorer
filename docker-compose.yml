@@ -28,6 +28,8 @@ services:
       CACHE_DIR: /data/cache
       INDEX_URL: ${INDEX_URL:-}
       PLAN_NAME_CONTAINS: ${PLAN_NAME_CONTAINS:-}
+      UPLOADS_ENABLED: ${UPLOADS_ENABLED:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-}
     volumes:
       - ratecache:/data/cache
     depends_on:
